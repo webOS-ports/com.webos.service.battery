@@ -64,40 +64,30 @@ static charger_view_t lastBroadcast;
 static bool lastBroadcastValid = false;
 
 /*
- * The battery is full, so whatever is plugged in is no longer charging it.
+ * Whether the last battery reading was that of a full battery; see charger_battery_full().
  *
- * nyx's is_charging means "a supply is online", and that is also what tells sleepd and the display
- * manager that a charger was plugged in or pulled out, so it stays as it is. Only the "Charging" this
- * service reports is cleared: the shell shows its charging icon from it, and a battery at 100% that
- * takes no current went on showing as charging for as long as the cable was in. Samsung's sec_battery
- * never reports "Full" on a USB cable (it calls a full battery "Discharging"), so the decision is made
- * from the readings: 100%, and no more than BATTERY_FULL_MAX_MA going in.
+ * It does not touch "Charging", which goes on meaning "a charger is delivering power" for as long as
+ * the charger is there: the display manager, systemui and the shell all read it that way (see
+ * charger_eval.h). It is reported beside it as "Full".
  */
-#define BATTERY_FULL_MAX_MA 50
 static bool batteryFull = false;
 
 static charger_view_t
 ChargerView(const nyx_charger_status_t *status)
 {
-    charger_view_t v = charger_view(status);
-
-    if (batteryFull)
-        v.charging = false;
-
-    return v;
+    return charger_view(status, batteryFull);
 }
 
 void ChargerNoteBattery(const nyx_battery_status_t *battery)
 {
-    bool full = battery->present && battery->percentage >= 100 &&
-                battery->current <= BATTERY_FULL_MAX_MA &&
-                battery->avg_current <= BATTERY_FULL_MAX_MA;
+    bool full = charger_battery_full(battery->present, battery->percentage, battery->current,
+                                     battery->avg_current, batteryFull);
 
     if (full == batteryFull)
         return;
 
     batteryFull = full;
-    BATTERYDLOG(LOG_INFO, "battery %s", full ? "full: a connected charger is no longer reported as charging"
+    BATTERYDLOG(LOG_INFO, "battery %s", full ? "full: a connected charger is reported as full"
                                              : "no longer full");
 }
 
@@ -169,16 +159,7 @@ static char *
 ChargerDockStatusPayload(const nyx_charger_status_t *status,
                          const charger_view_t *v, bool with_connected)
 {
-    return g_strdup_printf("{\"DockConnected\":%s,\"DockPower\":%s,\"DockSerialNo\":\"%s\","
-                "\"USBConnected\":%s,\"USBName\":\"%s\",\"Charging\":%s%s%s}",
-                v->dock ? "true" : "false",
-                (status->powered & NYX_CHARGER_INDUCTIVE_POWERED) ? "true" :"false",
-                (strlen(status->dock_serial_number)) ? status->dock_serial_number : "NULL",
-                v->wired ? "true" : "false",
-                ChargerNameToString(status->connected),
-                v->charging ? "true":"false",
-                with_connected ? ",\"connected\":" : "",
-                with_connected ? (v->any ? "true" : "false") : "");
+    return charger_view_dock_payload(status, v, ChargerNameToString(status->connected), with_connected);
 }
 
 bool ChargerIsCharging(void)
@@ -236,10 +217,10 @@ ChargerBroadcast(const nyx_charger_status_t *status, bool force)
     bool changed = !lastBroadcastValid || charger_view_differs(&lastBroadcast, &v);
     bool ok = true;
 
-    g_debug("%s: wired=%d dock=%d any=%d charging=%d (last: valid=%d wired=%d dock=%d any=%d charging=%d)%s",
-            __func__, v.wired, v.dock, v.any, v.charging,
+    g_debug("%s: wired=%d dock=%d any=%d charging=%d full=%d (last: valid=%d wired=%d dock=%d any=%d charging=%d full=%d)%s",
+            __func__, v.wired, v.dock, v.any, v.charging, v.full,
             lastBroadcastValid, lastBroadcast.wired, lastBroadcast.dock,
-            lastBroadcast.any, lastBroadcast.charging, force ? " forced" : "");
+            lastBroadcast.any, lastBroadcast.charging, lastBroadcast.full, force ? " forced" : "");
 
     if (!force && !changed)
         return false;
