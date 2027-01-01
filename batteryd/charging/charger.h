@@ -45,8 +45,8 @@ void getNewEvent(void);
 void ChargerResync(const char *why);
 
 /**
- * Tell the charger side about a battery reading, so that a full battery stops being reported as
- * charging. Only records it; the next ChargerResync() broadcasts the change.
+ * Tell the charger side about a battery reading, so that a full battery on a charger is reported as
+ * "Full". Only records it; the next ChargerResync() broadcasts the change.
  */
 void ChargerNoteBattery(const nyx_battery_status_t *battery);
 
